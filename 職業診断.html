@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>適職診断アプリ</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#007bff">
+    <link rel="apple-touch-icon" href="icon-192.png"> <style>
+        /* スマホに最適化したUI */
+        body { font-family: sans-serif; margin: 0; padding: 20px; background: #f0f4f8; color: #333; }
+        .card { background: #fff; padding: 25px 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); max-width: 100%; margin: 0 auto; box-sizing: border-box;}
+        .progress { font-size: 14px; color: #666; margin-bottom: 10px; text-align: right; }
+        .btn-group { display: flex; flex-direction: column; gap: 12px; margin-top: 25px; }
+        button { padding: 15px; border: none; border-radius: 8px; background: #007bff; color: #fff; font-size: 16px; font-weight: bold; cursor: pointer; transition: background 0.2s; }
+        button:active { background: #0056b3; }
+        .btn-outline { background: #fff; color: #007bff; border: 2px solid #007bff; }
+        .btn-outline:active { background: #e6f2ff; }
+        .hidden { display: none; }
+        h2 { font-size: 20px; margin-top: 0; }
+        h3 { font-size: 18px; line-height: 1.5; }
+        .result-box { background: #fff3e0; padding: 15px; border-radius: 8px; margin-top: 20px; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <div id="start-screen">
+        <h2>適職診断 (RIASEC)</h2>
+        <p>直感で30の質問に答えて、あなたの才能が最も活きる働き方を見つけましょう。</p>
+        <button onclick="startQuiz()" style="width: 100%; margin-top: 20px;">診断を始める</button>
+    </div>
+
+    <div id="quiz-screen" class="hidden">
+        <div class="progress" id="progress-text">1 / 30</div>
+        <h3 id="question-text">質問がここに表示されます</h3>
+        <div class="btn-group">
+            <button onclick="answer(2)">よく当てはまる</button>
+            <button onclick="answer(1)" class="btn-outline">どちらとも言えない</button>
+            <button onclick="answer(0)" class="btn-outline" style="color: #666; border-color: #ccc;">当てはまらない</button>
+        </div>
+    </div>
+
+    <div id="result-screen" class="hidden">
+        <h2>診断結果</h2>
+        <p>あなたの特性の組み合わせは以下の通りです。</p>
+        <div class="result-box">
+            <p id="result-type" style="font-weight: bold; font-size: 22px; color: #ff5722; margin: 0 0 10px 0;"></p>
+            <p id="result-desc" style="font-size: 14px; line-height: 1.6; margin: 0;"></p>
+        </div>
+        <p id="result-jobs" style="font-size: 15px; line-height: 1.6; margin-top: 20px;"></p>
+        <button onclick="resetQuiz()" style="width: 100%; margin-top: 30px;" class="btn-outline">もう一度診断する</button>
+    </div>
+</div>
+
+<script>
+// PWAサービスワーカーの登録
+if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js')
+    .then(() => console.log('Service Worker Registered'));
+}
+
+// 質問データ（6タイプ × 各5問 = 計30問）
+const questions = [
+    // R: 現実的
+    { text: "機械の整備や、実体のある物を組み立てる作業が好きだ。", type: "R" },
+    { text: "現場監督のように、実際の作業現場を動かす仕事に興味がある。", type: "R" },
+    { text: "道具や機材のメンテナンスを自分で行うのが苦にならない。", type: "R" },
+    { text: "体を動かして、目に見える成果を出す作業が得意だ。", type: "R" },
+    { text: "屋内でじっとしているより、外で活動する方が好きだ。", type: "R" },
+    // I: 研究的
+    { text: "データや数値を分析して、論理的な結論を導き出すのが得意だ。", type: "I" },
+    { text: "プログラミングなどの技術的な仕組みを調べるのが好きだ。", type: "I" },
+    { text: "物事の「なぜそうなるのか」という理由を深く探求したい。", type: "I" },
+    { text: "複雑な問題に対して、仮説を立てて検証していく作業が楽しい。", type: "I" },
+    { text: "専門的な知識を継続的に学び続けることが苦にならない。", type: "I" },
+    // A: 芸術的
+    { text: "空間のデザインや、見栄えのするレイアウトを考えるのが好きだ。", type: "A" },
+    { text: "写真撮影など、クリエイティブな表現活動に関心がある。", type: "A" },
+    { text: "マニュアル通りではなく、独自のアイデアや工夫を形にしたい。", type: "A" },
+    { text: "美しいものや、洗練されたデザインに惹かれる。", type: "A" },
+    { text: "自分の感性やセンスを活かせる環境で働きたい。", type: "A" },
+    // S: 社会的
+    { text: "人の相談に乗ったり、要望を丁寧にヒアリングするのが得意だ。", type: "S" },
+    { text: "誰かに専門的な知識ややり方を教えることにやりがいを感じる。", type: "S" },
+    { text: "チームのメンバーと協力して、和やかな雰囲気で仕事を進めたい。", type: "S" },
+    { text: "困っている人を直接的にサポートする活動が好きだ。", type: "S" },
+    { text: "人と接する仕事（接客や対人サービス）に抵抗がない。", type: "S" },
+    // E: 企業的
+    { text: "自分で事業を立ち上げたり、新しいビジネスを企画してみたい。", type: "E" },
+    { text: "プロジェクトのリーダーとして、周りを巻き込んで目標を達成したい。", type: "E" },
+    { text: "営業活動などで、人に提案して納得してもらうのが得意だ。", type: "E" },
+    { text: "責任ある立場に立って、大きな決断を下すことにやりがいを感じる。", type: "E" },
+    { text: "競争のある環境でも、成果を出して評価されたい。", type: "E" },
+    // C: 慣習的
+    { text: "契約書や重要事項説明など、正確性が求められる書類作成が得意だ。", type: "C" },
+    { text: "決められたルールや手順に沿って、着実にタスクをこなすのが好きだ。", type: "C" },
+    { text: "数字の計算や経理、データ入力などの細かい作業が苦にならない。", type: "C" },
+    { text: "予定やスケジュールをきっちり管理して行動するタイプだ。", type: "C" },
+    { text: "整理整頓や、情報をわかりやすくリストアップする作業が好きだ。", type: "C" }
+];
+
+// 質問をシャッフルする関数（毎回順番を変えるため）
+function shuffle(array) {
+    for (let i = array.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [array[i], array[j]] = [array[j], array[i]];
+    }
+}
+
+// タイプの詳細定義
+const typeNames = {
+    R: "現実（R）", I: "研究（I）", A: "芸術（A）", 
+    S: "社会（S）", E: "企業（E）", C: "慣習（C）"
+};
+
+const jobExamples = {
+    R: "施工管理、自動車・機械整備、各種エンジニア、製造業など、実物を扱う仕事",
+    I: "プログラマー、データアナリスト、研究開発職など、専門性を深める仕事",
+    A: "住宅・空間設計、カメラマン、Webデザイナーなど、感性を形にする仕事",
+    S: "キャリアアドバイザー、教育関係、接客サービスなど、人を支援する仕事",
+    E: "提案型営業、プロジェクトマネージャー、起業家など、組織や事業を動かす仕事",
+    C: "事務・経理、システム運用管理、不動産管理など、正確な処理を担う仕事"
+};
+
+let currentIdx = 0;
+let scores = { R: 0, I: 0, A: 0, S: 0, E: 0, C: 0 };
+
+function startQuiz() {
+    shuffle(questions); // 質問をランダム化
+    document.getElementById("start-screen").classList.add("hidden");
+    document.getElementById("quiz-screen").classList.remove("hidden");
+    showQuestion();
+}
+
+function showQuestion() {
+    document.getElementById("progress-text").innerText = `${currentIdx + 1} / ${questions.length}`;
+    document.getElementById("question-text").innerText = questions[currentIdx].text;
+}
+
+function answer(points) {
+    const type = questions[currentIdx].type;
+    scores[type] += points;
+    currentIdx++;
+
+    if (currentIdx < questions.length) {
+        showQuestion();
+    } else {
+        showResult();
+    }
+}
+
+function showResult() {
+    document.getElementById("quiz-screen").classList.add("hidden");
+    document.getElementById("result-screen").classList.remove("hidden");
+
+    // スコアを配列に変換して降順（高い順）にソート
+    const sortedScores = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+    
+    // 上位1位と2位を取得
+    const first = sortedScores[0][0];
+    const second = sortedScores[1][0];
+
+    document.getElementById("result-type").innerText = `【 ${typeNames[first]} × ${typeNames[second]} 】タイプ`;
+    
+    document.getElementById("result-desc").innerText = 
+        `あなたはベースとして「${typeNames[first]}」の特性を持ちつつ、「${typeNames[second]}」のアプローチも得意とするタイプです。`;
+
+    document.getElementById("result-jobs").innerHTML = 
+        `<strong>■ メインで能力を発揮しやすい領域</strong><br>
+        ${jobExamples[first]}<br><br>
+        <strong>■ サブスキルとして活かせる領域</strong><br>
+        ${jobExamples[second]}`;
+}
+
+function resetQuiz() {
+    currentIdx = 0;
+    scores = { R: 0, I: 0, A: 0, S: 0, E: 0, C: 0 };
+    document.getElementById("result-screen").classList.add("hidden");
+    document.getElementById("start-screen").classList.remove("hidden");
+}
+</script>
+
+</body>
+</html>
